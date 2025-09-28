@@ -1,15 +1,25 @@
 # CalendeFi - AI-Powered Calendar Finance
 
-A beautiful, modern web application that combines AI-powered calendar management with DeFi wallet capabilities.
+A beautiful, modern web application that combines AI-powered calendar management with multi-chain DeFi wallet capabilities.
 
 ## Features
 
 -   🔐 **Secure Authentication** - Email-based login with Privy
--   💼 **Smart Wallet Integration** - Safe smart accounts with AI agent capabilities
--   🤖 **AI Agent Delegation** - Secure permission system for AI transactions
--   📅 **Calendar Integration** - Connect and manage your Google Calendar
+-   📅 **Google Calendar Integration** - Seamless calendar connection for scheduling
+-   💼 **Multi-Chain Smart Wallets** - Safe smart accounts across multiple blockchains
+-   💰 **Individual Wallet Funding** - Easy funding interface for each chain
+-   🤖 **AI-Powered Automation** - Schedule and automate DeFi transactions
 -   🎨 **Beautiful UI** - Modern, responsive design with smooth animations
 -   🌐 **Environment Support** - Configurable API endpoints for different environments
+
+## User Flow
+
+### 3-Step Setup Process
+
+1. **📧 Email Login** - Sign in with your email address
+2. **📅 Connect Google Calendar** - Link your Google Calendar for scheduling
+3. **💳 Enable Smart Wallets** - Create multi-chain smart wallets
+4. **💰 Fund Individual Wallets** - Add funds to wallets on different chains
 
 ## Environment Configuration
 

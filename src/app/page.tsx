@@ -35,7 +35,7 @@ export default function CalendarHookWallet() {
 	const [loading, setLoading] = useState(false);
 	const [message, setMessage] = useState("");
 	const [currentStep, setCurrentStep] = useState<
-		"login" | "onboard" | "delegate" | "dashboard"
+		"login" | "connect" | "enable" | "dashboard"
 	>("login");
 
 	// Privy hooks
@@ -54,6 +54,19 @@ export default function CalendarHookWallet() {
 	// User data
 	const [userId, setUserId] = useState("");
 	const [walletStatus, setWalletStatus] = useState<WalletStatus | null>(null);
+	const [userStatus, setUserStatus] = useState<{
+		connected: boolean;
+		hasCalendar: boolean;
+		hasWallet: boolean;
+		calendarEvents?: number;
+		walletChains?: number;
+	} | null>(null);
+	const [walletList, setWalletList] = useState<any[]>([]);
+	const [fundingModal, setFundingModal] = useState<{
+		show: boolean;
+		chainId?: number;
+		data?: any;
+	}>({ show: false });
 
 	// AI Delegation form
 	const [contracts, setContracts] = useState(
@@ -111,8 +124,7 @@ export default function CalendarHookWallet() {
 	useEffect(() => {
 		if (authenticated && user) {
 			setUserId(user.id);
-			setCurrentStep("onboard");
-			fetchWalletStatus();
+			checkUserStatus();
 			// Clear loading state and message when user is authenticated
 			setLoading(false);
 			setMessage("");
@@ -120,8 +132,33 @@ export default function CalendarHookWallet() {
 			setCurrentStep("login");
 			setUserId("");
 			setWalletStatus(null);
+			setUserStatus(null);
 		}
 	}, [authenticated, user]);
+
+	// Check user status on page load if already authenticated
+	useEffect(() => {
+		if (authenticated && user && ready) {
+			// Add a small delay to ensure Privy is fully ready
+			const timer = setTimeout(() => {
+				checkUserStatus();
+			}, 1000);
+			return () => clearTimeout(timer);
+		}
+	}, [ready]);
+
+	// Fallback: Try to fetch wallets directly if we're stuck on enable step
+	useEffect(() => {
+		if (authenticated && user && ready && currentStep === "enable") {
+			console.log(
+				"User is on enable step, trying to fetch wallets directly..."
+			);
+			const timer = setTimeout(() => {
+				fetchWalletList();
+			}, 2000);
+			return () => clearTimeout(timer);
+		}
+	}, [currentStep, authenticated, user, ready]);
 
 	// Wait for embedded wallet to be available after login
 	useEffect(() => {
@@ -240,14 +277,8 @@ export default function CalendarHookWallet() {
 	};
 
 	const enableSmartWallet = async () => {
-		if (!userId) {
+		if (!user?.email?.address) {
 			setErrorMessage("User not authenticated");
-			return;
-		}
-
-		const userEmail = user?.email?.address || email;
-		if (!userEmail) {
-			setErrorMessage("No email found for user");
 			return;
 		}
 
@@ -258,25 +289,20 @@ export default function CalendarHookWallet() {
 
 		if (!embeddedWallet) {
 			setErrorMessage(
-				"No Privy wallet found. The embedded wallet should be created automatically. Please refresh the page and try again."
+				"No Privy wallet found. Please refresh the page and try again."
 			);
 			return;
 		}
 
-		setLoadingMessage("Setting up smart wallet...");
-
-		console.log("userId", userId);
-		console.log("embeddedWallet", embeddedWallet);
+		setLoadingMessage("Setting up smart wallets...");
 
 		try {
 			const response = await fetch(`${API_BASE_URL}/api/wallet/onboard`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					userId,
+					email: user.email.address,
 					privyWalletAddress: embeddedWallet.address,
-					privyWalletId: embeddedWallet.address, // Using address as ID for now
-					email: userEmail,
 				}),
 			});
 
@@ -284,10 +310,12 @@ export default function CalendarHookWallet() {
 
 			if (result.success) {
 				setSuccessMessage(
-					`Smart wallet enabled! Safe Address: ${result.wallet.smartAccount}`
+					`Smart wallets created successfully! You now have wallets on ${
+						result.data?.walletChains || "multiple"
+					} chains.`
 				);
-				await fetchWalletStatus();
-				setCurrentStep("delegate");
+				setCurrentStep("dashboard");
+				await fetchWalletList();
 			} else {
 				setErrorMessage(
 					result.error || "Failed to enable smart wallet"
@@ -299,12 +327,145 @@ export default function CalendarHookWallet() {
 		}
 	};
 
-	const connectCalendar = async () => {
-		setLoadingMessage("Connecting calendar...");
-		// Simulate calendar connection
-		setTimeout(() => {
-			setSuccessMessage("Calendar connected successfully!");
-		}, 1500);
+	// Check user status to determine which step to show
+	const checkUserStatus = async () => {
+		if (!user?.email?.address) {
+			console.log("No user email available");
+			return;
+		}
+
+		console.log("Checking user status for:", user.email.address);
+		setLoadingMessage("Checking your account status...");
+
+		try {
+			const response = await fetch(
+				`${API_BASE_URL}/api/auth/status?email=${user.email.address}`
+			);
+
+			if (!response.ok) {
+				throw new Error(`HTTP error! status: ${response.status}`);
+			}
+
+			const result = await response.json();
+			console.log("User status response:", result);
+
+			if (result.success && result.data) {
+				setUserStatus(result.data);
+
+				if (!result.data.connected) {
+					console.log(
+						"User not connected to calendar, showing connect step"
+					);
+					setCurrentStep("connect");
+				} else if (!result.data.hasWallet) {
+					console.log(
+						"User connected but no wallet, showing enable step"
+					);
+					setCurrentStep("enable");
+				} else {
+					console.log("User has wallet, showing dashboard");
+					setCurrentStep("dashboard");
+					// Fetch wallet list immediately and also check if we already have wallets
+					fetchWalletList();
+				}
+			} else {
+				console.log("Invalid response format:", result);
+				// If status check fails, try to fetch wallets directly to see if they exist
+				console.log(
+					"Status check failed, trying to fetch wallets directly..."
+				);
+				fetchWalletList();
+				setCurrentStep("dashboard");
+			}
+		} catch (err) {
+			console.error("Failed to check user status:", err);
+			setErrorMessage(
+				"Failed to check account status. Please try again."
+			);
+			setCurrentStep("connect");
+		}
+	};
+
+	const connectGoogleCalendar = async () => {
+		setLoadingMessage("Redirecting to Google Calendar...");
+		// Redirect to Google OAuth
+		window.location.href = `${API_BASE_URL}/api/auth/google`;
+	};
+
+	const fetchWalletList = async () => {
+		if (!user?.email?.address) {
+			console.log("No user email available for wallet fetch");
+			return;
+		}
+
+		console.log("Fetching wallet list for:", user.email.address);
+		setLoadingMessage("Loading your smart wallets...");
+
+		try {
+			const response = await fetch(
+				`${API_BASE_URL}/api/wallet/list?email=${user.email.address}`
+			);
+
+			if (!response.ok) {
+				throw new Error(`HTTP error! status: ${response.status}`);
+			}
+
+			const result = await response.json();
+			console.log("Wallet list response:", result);
+
+			if (result.success && result.data) {
+				const wallets = result.data.wallets || [];
+				console.log("Setting wallet list:", wallets);
+				setWalletList(wallets);
+
+				if (wallets.length > 0) {
+					setSuccessMessage(`Found ${wallets.length} smart wallets!`);
+					// If we found wallets and we're not on dashboard, go to dashboard
+					if (currentStep !== "dashboard") {
+						console.log("Wallets found, redirecting to dashboard");
+						setCurrentStep("dashboard");
+					}
+				} else {
+					console.log("No wallets found, staying on current step");
+				}
+			} else {
+				console.log("Invalid wallet list response:", result);
+				setErrorMessage("Failed to load wallet data");
+			}
+		} catch (err) {
+			console.error("Failed to fetch wallet list:", err);
+			setErrorMessage(
+				"Failed to load your smart wallets. Please try again."
+			);
+		}
+	};
+
+	const showFundingInfo = async (chainId: number) => {
+		if (!user?.email?.address) return;
+
+		try {
+			const response = await fetch(
+				`${API_BASE_URL}/api/wallet/funding-info/${chainId}?email=${user.email.address}`
+			);
+			const result = await response.json();
+
+			if (result.success) {
+				setFundingModal({ show: true, chainId, data: result.data });
+			}
+		} catch (err) {
+			console.error("Failed to fetch funding info:", err);
+		}
+	};
+
+	const copyAddress = (address: string) => {
+		navigator.clipboard.writeText(address);
+		setSuccessMessage("Address copied to clipboard!");
+	};
+
+	const refreshBalance = async (chainId: number) => {
+		setLoadingMessage("Refreshing balance...");
+		await fetchWalletList();
+		setSuccessMessage("Balance refreshed!");
 	};
 
 	const createAIWallet = async () => {
@@ -451,17 +612,15 @@ export default function CalendarHookWallet() {
 		() => (
 			<div className="flex items-center justify-center min-h-[calc(100vh-2rem)] sm:min-h-[calc(100vh-4rem)]">
 				<div className="w-full max-w-md mx-auto">
-					<div className="bg-white/80 backdrop-blur-xl rounded-3xl shadow-2xl overflow-hidden p-6 sm:p-8 lg:p-10 border border-white/20 animate-in zoom-in-95 duration-500">
+					<div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8">
 						<div className="text-center mb-6 sm:mb-8">
-							<div className="w-20 h-20 sm:w-24 sm:h-24 bg-gradient-to-br from-violet-100 via-blue-100 to-cyan-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6 shadow-lg animate-pulse">
-								<span className="text-3xl sm:text-4xl animate-bounce">
-									🔐
-								</span>
+							<div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6">
+								<span className="text-2xl">🔐</span>
 							</div>
-							<h2 className="text-3xl sm:text-4xl font-bold bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-600 bg-clip-text text-transparent mb-2 sm:mb-3">
+							<h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2 sm:mb-3">
 								Welcome to CalendeFi
 							</h2>
-							<p className="text-gray-600 text-base sm:text-lg font-medium">
+							<p className="text-gray-600 text-base sm:text-lg">
 								Sign in with your email to get started with
 								AI-powered calendar finance
 							</p>
@@ -485,7 +644,7 @@ export default function CalendarHookWallet() {
 											onChange={(e) =>
 												setEmail(e.target.value)
 											}
-											className="w-full px-4 sm:px-5 py-4 sm:py-5 text-gray-900 bg-white/90 backdrop-blur-sm border-2 border-gray-200/50 rounded-2xl focus:outline-none focus:ring-4 focus:ring-violet-100 focus:border-violet-400 placeholder:text-gray-400 transition-all duration-300 hover:border-gray-300 hover:bg-white text-base sm:text-lg shadow-sm hover:shadow-md"
+											className="w-full px-3 py-3 text-gray-900 bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 placeholder:text-gray-400 text-base"
 											placeholder="Enter your email address"
 											disabled={loading}
 											autoComplete="email"
@@ -528,7 +687,7 @@ export default function CalendarHookWallet() {
 										!email.includes("@") ||
 										!email.includes(".")
 									}
-									className="w-full bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-600 hover:from-violet-700 hover:via-blue-700 hover:to-cyan-700 text-white font-semibold py-4 sm:py-5 px-4 sm:px-6 rounded-2xl transition-all duration-300 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed transform hover:scale-[1.02] active:scale-[0.98] shadow-xl hover:shadow-2xl disabled:shadow-none text-sm sm:text-base animate-pulse hover:animate-none"
+									className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 rounded-md transition-colors duration-200 disabled:bg-gray-400 disabled:cursor-not-allowed text-base"
 								>
 									{loading ? (
 										<div className="flex items-center justify-center">
@@ -560,7 +719,7 @@ export default function CalendarHookWallet() {
 											onChange={(e) =>
 												setCode(e.target.value)
 											}
-											className="w-full px-4 sm:px-5 py-4 sm:py-5 bg-white/90 backdrop-blur-sm border-2 border-gray-200/50 rounded-2xl focus:outline-none focus:ring-4 focus:ring-violet-100 focus:border-violet-400 placeholder:text-gray-400 transition-all duration-300 hover:border-gray-300 hover:bg-white text-center text-lg sm:text-xl tracking-[0.3em] sm:tracking-[0.5em] font-mono text-gray-900 shadow-sm hover:shadow-md"
+											className="w-full px-3 py-3 bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 placeholder:text-gray-400 text-center text-lg tracking-[0.3em] font-mono text-gray-900"
 											placeholder="000000"
 											disabled={loading}
 											autoComplete="one-time-code"
@@ -588,7 +747,7 @@ export default function CalendarHookWallet() {
 									disabled={
 										loading || !code || code.length !== 6
 									}
-									className="w-full bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 hover:from-emerald-700 hover:via-green-700 hover:to-teal-700 text-white font-semibold py-4 sm:py-5 px-4 sm:px-6 rounded-2xl transition-all duration-300 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed transform hover:scale-[1.02] active:scale-[0.98] shadow-xl hover:shadow-2xl disabled:shadow-none text-sm sm:text-base animate-pulse hover:animate-none"
+									className="w-full bg-green-600 hover:bg-green-700 text-white font-medium py-3 px-4 rounded-md transition-colors duration-200 disabled:bg-gray-400 disabled:cursor-not-allowed text-base"
 								>
 									{loading ? (
 										<div className="flex items-center justify-center">
@@ -620,6 +779,288 @@ export default function CalendarHookWallet() {
 		),
 		[codeSent, email, code, loading, handleSendCode, handleLogin]
 	);
+
+	const ConnectStep = useCallback(
+		() => (
+			<div className="flex items-center justify-center min-h-[calc(100vh-2rem)] sm:min-h-[calc(100vh-4rem)]">
+				<div className="w-full max-w-md mx-auto">
+					<div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8">
+						<div className="text-center mb-6 sm:mb-8">
+							<div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6">
+								<span className="text-2xl">📅</span>
+							</div>
+							<h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2 sm:mb-3">
+								Connect Google Calendar
+							</h2>
+							<p className="text-gray-600 text-base sm:text-lg">
+								Connect your Google Calendar to enable
+								AI-powered scheduled transactions
+							</p>
+						</div>
+
+						<div className="space-y-6">
+							<div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+								<div className="flex items-center">
+									<div className="flex-shrink-0">
+										<div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center">
+											<span className="text-white text-lg">
+												👤
+											</span>
+										</div>
+									</div>
+									<div className="ml-3">
+										<p className="text-sm font-medium text-gray-800">
+											Logged in as: {user?.email?.address}
+										</p>
+										<p className="text-sm text-gray-600">
+											Ready to connect calendar
+										</p>
+									</div>
+								</div>
+							</div>
+
+							<button
+								onClick={connectGoogleCalendar}
+								disabled={loading}
+								className="w-full bg-green-600 hover:bg-green-700 text-white font-medium py-3 px-4 rounded-md transition-colors duration-200 disabled:bg-gray-400 disabled:cursor-not-allowed text-base"
+							>
+								{loading ? (
+									<div className="flex items-center justify-center">
+										<div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent mr-2"></div>
+										Connecting...
+									</div>
+								) : (
+									"🔗 Connect with Google Calendar"
+								)}
+							</button>
+
+							<button
+								onClick={handleLogout}
+								className="w-full text-gray-600 hover:text-gray-800 font-medium py-2 px-4 rounded-md transition-colors duration-200 hover:bg-gray-50 text-base"
+							>
+								Sign Out
+							</button>
+						</div>
+					</div>
+				</div>
+			</div>
+		),
+		[user, loading, connectGoogleCalendar, handleLogout]
+	);
+
+	const EnableStep = useCallback(
+		() => (
+			<div className="w-full max-w-4xl mx-auto">
+				<div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8">
+					<div className="text-center mb-6 sm:mb-8">
+						<div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 sm:mb-6">
+							<span className="text-2xl">💳</span>
+						</div>
+						<h2 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-2 sm:mb-3">
+							Enable Smart Wallets
+						</h2>
+						<p className="text-gray-600 text-base sm:text-lg">
+							Calendar connected! Now create your smart wallets
+							for multi-chain DeFi transactions
+						</p>
+					</div>
+
+					<div className="space-y-6">
+						<div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+							<div className="flex items-center">
+								<div className="flex-shrink-0">
+									<div className="w-10 h-10 bg-green-500 rounded-full flex items-center justify-center">
+										<span className="text-white text-lg">
+											✅
+										</span>
+									</div>
+								</div>
+								<div className="ml-3">
+									<p className="text-sm font-medium text-gray-800">
+										Google Calendar Connected
+									</p>
+									<p className="text-sm text-gray-600">
+										{userStatus?.calendarEvents || 0} events
+										found
+									</p>
+								</div>
+							</div>
+						</div>
+
+						{embeddedWallet && (
+							<div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+								<div className="flex items-center">
+									<div className="flex-shrink-0">
+										<div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center">
+											<span className="text-white text-lg">
+												🔐
+											</span>
+										</div>
+									</div>
+									<div className="ml-3">
+										<p className="text-sm font-medium text-gray-800">
+											Privy Wallet Ready
+										</p>
+										<p className="text-sm text-gray-600 font-mono">
+											{formatAddress(
+												embeddedWallet.address
+											)}
+										</p>
+									</div>
+								</div>
+							</div>
+						)}
+
+						<div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+							<h3 className="text-lg font-medium text-gray-800 mb-3">
+								What you'll get:
+							</h3>
+							<ul className="space-y-2 text-sm text-gray-600">
+								<li className="flex items-center">
+									<span className="mr-2">🔗</span>
+									Smart wallets on multiple chains (Sepolia,
+									Flow, Rootstock)
+								</li>
+								<li className="flex items-center">
+									<span className="mr-2">🤖</span>
+									AI-powered transaction scheduling
+								</li>
+								<li className="flex items-center">
+									<span className="mr-2">📅</span>
+									Calendar-based DeFi automation
+								</li>
+							</ul>
+						</div>
+
+						<button
+							onClick={enableSmartWallet}
+							disabled={loading}
+							className="w-full bg-purple-600 hover:bg-purple-700 text-white font-medium py-3 px-4 rounded-md transition-colors duration-200 disabled:bg-gray-400 disabled:cursor-not-allowed text-base"
+						>
+							{loading ? (
+								<div className="flex items-center justify-center">
+									<div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent mr-2"></div>
+									Setting up...
+								</div>
+							) : (
+								"💳 Enable Smart Wallets"
+							)}
+						</button>
+
+						<button
+							onClick={fetchWalletList}
+							className="w-full bg-blue-500 hover:bg-blue-600 text-white font-medium py-2 px-4 rounded-md transition-colors duration-200 text-base mt-3"
+						>
+							🔄 Check Existing Wallets
+						</button>
+
+						<button
+							onClick={handleLogout}
+							className="w-full text-gray-600 hover:text-gray-800 font-medium py-2 px-4 rounded-md transition-colors duration-200 hover:bg-gray-50 text-base"
+						>
+							Sign Out
+						</button>
+					</div>
+				</div>
+			</div>
+		),
+		[userStatus, embeddedWallet, loading, enableSmartWallet, handleLogout]
+	);
+
+	const FundingModal = useCallback(() => {
+		if (!fundingModal.show || !fundingModal.data) return null;
+
+		const { data } = fundingModal;
+
+		return (
+			<div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+				<div className="bg-white rounded-lg shadow-lg p-6 sm:p-8 max-w-md w-full border border-gray-200">
+					<div className="text-center mb-6">
+						<div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+							<span className="text-xl">💰</span>
+						</div>
+						<h3 className="text-lg font-bold text-gray-900 mb-2">
+							Fund {data.chainName} Wallet
+						</h3>
+					</div>
+
+					<div className="space-y-4">
+						<div>
+							<p className="text-sm font-semibold text-gray-700 mb-2">
+								Send {data.nativeToken} to:
+							</p>
+							<div className="bg-gray-50 border border-gray-200 rounded-md p-3 flex items-center justify-between">
+								<code className="text-sm font-mono text-gray-800 flex-1 mr-2 break-all">
+									{data.fundingAddress}
+								</code>
+								<button
+									onClick={() =>
+										copyAddress(data.fundingAddress)
+									}
+									className="bg-blue-500 hover:bg-blue-600 text-white p-2 rounded-md transition-colors duration-200 flex-shrink-0"
+								>
+									📋
+								</button>
+							</div>
+						</div>
+
+						<div className="grid grid-cols-2 gap-4 text-sm">
+							<div>
+								<p className="font-medium text-gray-700">
+									Current Balance:
+								</p>
+								<p className="text-gray-600">
+									{data.currentBalance} {data.nativeToken}
+								</p>
+							</div>
+							<div>
+								<p className="font-medium text-gray-700">
+									Recommended:
+								</p>
+								<p className="text-gray-600">
+									{data.recommendedAmount} {data.nativeToken}
+								</p>
+							</div>
+						</div>
+
+						{data.instructions && (
+							<div className="bg-blue-50 border border-blue-200 rounded-2xl p-4">
+								<p className="text-sm text-blue-800">
+									{data.instructions}
+								</p>
+							</div>
+						)}
+
+						<div className="flex gap-3">
+							<a
+								href={data.explorerUrl}
+								target="_blank"
+								rel="noopener noreferrer"
+								className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-medium py-2 px-4 rounded-md transition-colors duration-200 text-center text-sm"
+							>
+								🔍 View Wallet
+							</a>
+							<button
+								onClick={() =>
+									refreshBalance(fundingModal.chainId!)
+								}
+								className="flex-1 bg-blue-500 hover:bg-blue-600 text-white font-medium py-2 px-4 rounded-md transition-colors duration-200 text-sm"
+							>
+								🔄 Refresh
+							</button>
+						</div>
+
+						<button
+							onClick={() => setFundingModal({ show: false })}
+							className="w-full bg-gray-500 hover:bg-gray-600 text-white font-medium py-2 px-4 rounded-md transition-colors duration-200 text-sm"
+						>
+							Close
+						</button>
+					</div>
+				</div>
+			</div>
+		);
+	}, [fundingModal, copyAddress, refreshBalance]);
 
 	const OnboardStep = useCallback(
 		() => (
@@ -988,248 +1429,231 @@ export default function CalendarHookWallet() {
 	const DashboardStep = useCallback(
 		() => (
 			<div className="w-full max-w-7xl mx-auto">
-				<div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 sm:mb-8 gap-4 animate-in slide-in-from-top-3 duration-500">
+				<div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 sm:mb-8 gap-4">
 					<div>
-						<h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold bg-gradient-to-r from-violet-600 via-blue-600 to-cyan-600 bg-clip-text text-transparent">
+						<h1 className="text-2xl sm:text-3xl font-bold text-gray-900">
 							CalendeFi Dashboard
 						</h1>
-						<p className="text-gray-600 text-sm sm:text-base lg:text-lg font-medium mt-2">
-							Manage your AI-powered calendar and DeFi wallet
+						<p className="text-gray-600 text-sm sm:text-base mt-2">
+							Manage your multi-chain smart wallets and DeFi
+							automation
 						</p>
 					</div>
-					<button
-						onClick={handleLogout}
-						className="px-6 py-3 text-gray-600 hover:text-gray-800 font-semibold rounded-2xl transition-all duration-300 hover:bg-white/80 backdrop-blur-sm border border-gray-200/50 shadow-sm hover:shadow-md text-sm sm:text-base"
-					>
-						Sign Out
-					</button>
+					<div className="flex gap-2">
+						<button
+							onClick={fetchWalletList}
+							className="px-4 py-2 text-blue-600 hover:text-blue-800 font-medium rounded-md transition-colors duration-200 hover:bg-blue-50 border border-blue-200 text-sm"
+						>
+							🔄 Refresh
+						</button>
+						<button
+							onClick={handleLogout}
+							className="px-4 py-2 text-gray-600 hover:text-gray-800 font-medium rounded-md transition-colors duration-200 hover:bg-gray-50 border border-gray-200 text-sm"
+						>
+							Sign Out
+						</button>
+					</div>
 				</div>
 
-				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
-					{/* Wallet Status */}
-					<div className="bg-white/80 backdrop-blur-xl rounded-2xl shadow-xl p-6 border border-white/20 hover:shadow-2xl transition-all duration-700 animate-in slide-in-from-left-3">
-						<h3 className="text-lg font-semibold bg-gradient-to-r from-blue-600 to-cyan-600 bg-clip-text text-transparent mb-4">
-							💼 Your Smart Wallet
-						</h3>
-						{walletStatus?.exists ? (
-							<div className="space-y-3">
+				{/* Wallet Summary */}
+				{walletList.length > 0 && (
+					<div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8 mb-8">
+						<h2 className="text-xl font-bold text-gray-900 mb-6">
+							📊 Wallet Summary
+						</h2>
+						<div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+							<div className="text-center">
+								<div className="text-2xl font-bold text-blue-600">
+									{walletList.length}
+								</div>
+								<div className="text-sm text-gray-600">
+									Total Wallets
+								</div>
+							</div>
+							<div className="text-center">
+								<div className="text-2xl font-bold text-green-600">
+									{
+										walletList.filter(
+											(w) => !w.needsFunding
+										).length
+									}
+								</div>
+								<div className="text-sm text-gray-600">
+									Funded Wallets
+								</div>
+							</div>
+							<div className="text-center">
+								<div className="text-2xl font-bold text-orange-600">
+									{
+										walletList.filter((w) => w.needsFunding)
+											.length
+									}
+								</div>
+								<div className="text-sm text-gray-600">
+									Need Funding
+								</div>
+							</div>
+						</div>
+					</div>
+				)}
+
+				{/* EOA Export Section */}
+				{embeddedWallet && (
+					<div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 sm:p-8 mb-8">
+						<h2 className="text-xl font-bold text-gray-900 mb-6">
+							🔑 Your Main Wallet (EOA)
+						</h2>
+						<div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+							<div className="flex items-center justify-between">
 								<div>
-									<p className="text-sm font-medium text-gray-700">
-										Safe Address
+									<p className="text-sm font-medium text-gray-800 mb-1">
+										Privy Embedded Wallet
 									</p>
-									<p className="text-xs text-gray-500">
-										{formatAddress(
-											walletStatus.wallet?.smartAccount ||
-												""
-										)}
+									<p className="text-sm text-gray-600 font-mono">
+										{formatAddress(embeddedWallet.address)}
+									</p>
+									<p className="text-xs text-gray-500 mt-1">
+										This is your main wallet created from
+										your email
 									</p>
 								</div>
-								<div>
-									<p className="text-sm font-medium text-gray-700">
-										Agent Address
-									</p>
-									<p className="text-xs text-gray-500">
-										{formatAddress(
-											walletStatus.wallet?.agentAddress ||
-												""
-										)}
-									</p>
-								</div>
-								<div>
-									<span
-										className={`inline-block px-2 py-1 text-xs rounded-full ${
-											walletStatus.wallet?.status ===
-											"ACTIVE"
-												? "bg-green-100 text-green-800"
-												: "bg-red-100 text-red-800"
-										}`}
+								<div className="flex gap-2">
+									<button
+										onClick={() =>
+											copyAddress(embeddedWallet.address)
+										}
+										className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-2 rounded-lg transition-colors duration-200 text-sm"
 									>
-										{walletStatus.wallet?.status}
-									</span>
-								</div>
-								<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+										📋 Copy
+									</button>
 									<button
 										onClick={() => exportWallet()}
 										disabled={!canExportEmbeddedWallet}
-										className="w-full bg-white border text-gray-800 hover:bg-gray-50 font-medium py-2 px-3 rounded-md transition duration-200 disabled:opacity-50 text-sm"
+										className="bg-green-500 hover:bg-green-600 text-white px-3 py-2 rounded-lg transition-colors duration-200 text-sm disabled:bg-gray-400 disabled:cursor-not-allowed"
 									>
-										Export Embedded Wallet
-									</button>
-									<button
-										onClick={() => connectWallet()}
-										disabled={!ready}
-										className="w-full bg-white border text-gray-800 hover:bg-gray-50 font-medium py-2 px-3 rounded-md transition duration-200 disabled:opacity-50 text-sm"
-									>
-										Connect External Wallet
+										💾 Export
 									</button>
 								</div>
 							</div>
-						) : (
-							<p className="text-sm text-gray-500">
-								No wallet found
-							</p>
-						)}
-					</div>
-
-					{/* Calendar Status */}
-					<div
-						className="bg-white/80 backdrop-blur-xl rounded-2xl shadow-xl p-6 border border-white/20 hover:shadow-2xl transition-all duration-700 animate-in slide-in-from-bottom-3"
-						style={{ animationDelay: "200ms" }}
-					>
-						<h3 className="text-lg font-semibold bg-gradient-to-r from-green-600 to-teal-600 bg-clip-text text-transparent mb-4">
-							📅 Calendar
-						</h3>
-						<div className="space-y-3">
-							<button
-								onClick={connectCalendar}
-								disabled={loading}
-								className="w-full bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-4 rounded-md transition duration-200 disabled:bg-green-400"
-							>
-								Connect Google Calendar
-							</button>
 						</div>
 					</div>
+				)}
 
-					{/* Quick Actions */}
-					<div
-						className="bg-white/80 backdrop-blur-xl rounded-2xl shadow-xl p-6 border border-white/20 hover:shadow-2xl transition-all duration-700 animate-in slide-in-from-right-3"
-						style={{ animationDelay: "400ms" }}
-					>
-						<h3 className="text-lg font-semibold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent mb-4">
-							⚡ Quick Actions
-						</h3>
-						<div className="space-y-2">
-							{!walletStatus?.exists && (
-								<button
-									onClick={() => setCurrentStep("onboard")}
-									className="w-full bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-4 rounded-md transition duration-200"
-								>
-									Setup Smart Wallet
-								</button>
-							)}
-							{walletStatus?.exists &&
-								walletStatus.wallet?.status === "ACTIVE" && (
-									<button
-										onClick={revokeAIWallet}
-										disabled={loading}
-										className="w-full bg-red-600 hover:bg-red-700 text-white font-medium py-2 px-4 rounded-md transition duration-200 disabled:bg-red-400"
-									>
-										Revoke Agent Access
-									</button>
-								)}
-						</div>
-					</div>
-				</div>
+				{/* Individual Smart Wallets */}
+				<div className="space-y-4">
+					<h2 className="text-xl font-bold text-gray-900 mb-6">
+						🔗 Your Smart Wallets
+					</h2>
 
-				{/* AI Transaction Panel */}
-				{walletStatus?.exists &&
-					walletStatus.wallet?.status === "ACTIVE" && (
-						<div
-							className="bg-white/80 backdrop-blur-xl rounded-3xl shadow-2xl p-6 sm:p-8 border border-white/20 animate-in slide-in-from-bottom-5 duration-700"
-							style={{ animationDelay: "600ms" }}
-						>
-							<h3 className="text-xl font-bold bg-gradient-to-r from-orange-600 via-red-600 to-pink-600 bg-clip-text text-transparent mb-6">
-								🤖 AI Transaction Testing
+					{walletList.length === 0 ? (
+						<div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
+							<div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+								<span className="text-2xl">💳</span>
+							</div>
+							<h3 className="text-lg font-medium text-gray-800 mb-2">
+								No Wallets Found
 							</h3>
-							<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
-								<div>
-									<label className="block text-sm font-medium text-gray-700 mb-1">
-										To Address
-									</label>
-									<input
-										type="text"
-										value={txTo}
-										onChange={(e) =>
-											setTxTo(e.target.value)
-										}
-										className="w-full p-3 sm:p-4 border-2 border-gray-200/50 rounded-2xl focus:ring-4 focus:ring-orange-100 focus:border-orange-400 transition-all duration-300 bg-white/90 backdrop-blur-sm hover:bg-white shadow-sm hover:shadow-md text-sm sm:text-base"
-										placeholder="0x..."
-									/>
-								</div>
-								<div>
-									<label className="block text-sm font-medium text-gray-700 mb-1">
-										Value (ETH)
-									</label>
-									<input
-										type="number"
-										value={txValue}
-										onChange={(e) =>
-											setTxValue(e.target.value)
-										}
-										className="w-full p-3 sm:p-4 border-2 border-gray-200/50 rounded-2xl focus:ring-4 focus:ring-orange-100 focus:border-orange-400 transition-all duration-300 bg-white/90 backdrop-blur-sm hover:bg-white shadow-sm hover:shadow-md text-sm sm:text-base"
-										placeholder="0.1"
-										step="0.01"
-									/>
-								</div>
-								<div className="sm:col-span-2 lg:col-span-1">
-									<label className="block text-sm font-medium text-gray-700 mb-1">
-										Data
-									</label>
-									<input
-										type="text"
-										value={txData}
-										onChange={(e) =>
-											setTxData(e.target.value)
-										}
-										className="w-full p-3 sm:p-4 border-2 border-gray-200/50 rounded-2xl focus:ring-4 focus:ring-orange-100 focus:border-orange-400 transition-all duration-300 bg-white/90 backdrop-blur-sm hover:bg-white shadow-sm hover:shadow-md text-sm sm:text-base"
-										placeholder="0x..."
-									/>
-								</div>
-							</div>
+							<p className="text-gray-600 mb-4">
+								Your smart wallets are being set up. Please
+								refresh the page in a moment.
+							</p>
 							<button
-								onClick={executeAITransaction}
-								disabled={loading}
-								className="bg-gradient-to-r from-orange-600 via-red-600 to-pink-600 hover:from-orange-700 hover:via-red-700 hover:to-pink-700 text-white font-semibold py-4 px-8 rounded-2xl transition-all duration-300 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed transform hover:scale-[1.02] active:scale-[0.98] shadow-xl hover:shadow-2xl text-sm sm:text-base animate-pulse hover:animate-none"
+								onClick={fetchWalletList}
+								className="bg-blue-500 hover:bg-blue-600 text-white font-medium py-2 px-4 rounded-md transition-colors duration-200"
 							>
-								{loading ? (
-									<div className="flex items-center justify-center">
-										<div className="animate-spin rounded-full h-5 w-5 border-2 border-white border-t-transparent mr-2"></div>
-										Executing...
-									</div>
-								) : (
-									"Execute AI Transaction"
-								)}
+								🔄 Refresh
 							</button>
+						</div>
+					) : (
+						<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+							{walletList.map((wallet, index) => (
+								<div
+									key={wallet.chainId || index}
+									className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 transition-colors duration-200 hover:shadow-md"
+								>
+									<div className="text-center mb-4">
+										<div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3">
+											<span className="text-xl">
+												{wallet.chainName === "Sepolia"
+													? "🔗"
+													: wallet.chainName ===
+													  "Flow"
+													? "🌊"
+													: "⚡"}
+											</span>
+										</div>
+										<h3 className="text-lg font-medium text-gray-800 mb-2">
+											{wallet.chainName}
+										</h3>
+										<p className="text-sm text-gray-600">
+											Smart Account
+										</p>
+									</div>
+
+									<div className="space-y-3">
+										<div className="bg-gray-50 rounded-lg p-3">
+											<div className="flex items-center justify-between">
+												<code className="text-xs font-mono text-gray-800 flex-1 break-all">
+													{formatAddress(
+														wallet.smartAccount
+													)}
+												</code>
+												<button
+													onClick={() =>
+														copyAddress(
+															wallet.smartAccount
+														)
+													}
+													className="bg-blue-500 hover:bg-blue-600 text-white p-2 rounded-lg transition-colors duration-200 ml-2 flex-shrink-0"
+												>
+													📋
+												</button>
+											</div>
+										</div>
+
+										<div className="flex gap-2">
+											<a
+												href={wallet.explorerUrl}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-2 px-3 rounded-lg transition-colors duration-200 text-center text-sm"
+											>
+												🔍 Explorer
+											</a>
+											<button
+												onClick={() =>
+													showFundingInfo(
+														wallet.chainId
+													)
+												}
+												className="flex-1 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 text-white font-medium py-2 px-3 rounded-lg transition-all duration-200 text-sm"
+											>
+												💰 Fund
+											</button>
+										</div>
+									</div>
+								</div>
+							))}
 						</div>
 					)}
+				</div>
 			</div>
 		),
 		[
-			walletStatus,
+			walletList,
 			loading,
-			canExportEmbeddedWallet,
-			exportWallet,
-			connectWallet,
-			ready,
-			connectCalendar,
-			revokeAIWallet,
-			txTo,
-			txValue,
-			txData,
-			executeAITransaction,
+			fetchWalletList,
+			showFundingInfo,
+			copyAddress,
 			handleLogout,
-			setCurrentStep,
 		]
 	);
 
 	return (
-		<div className="min-h-screen bg-gradient-to-br from-violet-50 via-blue-50 to-cyan-50 py-4 sm:py-8 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-			{/* Animated Background Elements */}
-			<div className="absolute inset-0 overflow-hidden pointer-events-none">
-				<div className="absolute -top-40 -right-40 w-80 h-80 bg-gradient-to-br from-blue-400/20 to-purple-600/20 rounded-full blur-3xl animate-pulse"></div>
-				<div
-					className="absolute -bottom-40 -left-40 w-80 h-80 bg-gradient-to-br from-cyan-400/20 to-blue-600/20 rounded-full blur-3xl animate-pulse"
-					style={{ animationDelay: "2s" }}
-				></div>
-				<div
-					className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-gradient-to-br from-violet-400/10 to-pink-600/10 rounded-full blur-3xl animate-pulse"
-					style={{ animationDelay: "4s" }}
-				></div>
-			</div>
-
+		<div className="min-h-screen bg-gray-50 py-4 sm:py-8 px-4 sm:px-6 lg:px-8">
 			{/* Status Message */}
 			{message && (
-				<div className="fixed top-4 right-4 max-w-sm bg-white/90 backdrop-blur-lg border border-white/20 rounded-xl shadow-2xl p-4 z-50 animate-in slide-in-from-right-5 duration-300">
+				<div className="fixed top-4 right-4 max-w-sm bg-white border border-gray-200 rounded-lg shadow-lg p-4 z-50">
 					<div className="flex items-center">
 						{loading && (
 							<div className="animate-spin inline-block w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full mr-3"></div>
@@ -1242,14 +1666,15 @@ export default function CalendarHookWallet() {
 			)}
 
 			{/* Main Content */}
-			<div className="container mx-auto max-w-7xl relative z-10">
-				<div className="animate-in fade-in duration-500">
-					{currentStep === "login" && <LoginStep />}
-					{currentStep === "onboard" && <OnboardStep />}
-					{currentStep === "delegate" && <DelegateStep />}
-					{currentStep === "dashboard" && <DashboardStep />}
-				</div>
+			<div className="container mx-auto max-w-7xl">
+				{currentStep === "login" && <LoginStep />}
+				{currentStep === "connect" && <ConnectStep />}
+				{currentStep === "enable" && <EnableStep />}
+				{currentStep === "dashboard" && <DashboardStep />}
 			</div>
+
+			{/* Funding Modal */}
+			<FundingModal />
 		</div>
 	);
 }
