@@ -14,7 +14,6 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 					accentColor: "#3B82F6",
 				},
 				embeddedWallets: {
-					createOnLogin: "all-users",
 					ethereum: {
 						createOnLogin: "all-users",
 					},

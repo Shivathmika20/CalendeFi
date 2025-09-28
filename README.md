@@ -1,36 +1,88 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CalendeFi - AI-Powered Calendar Finance
+
+A beautiful, modern web application that combines AI-powered calendar management with DeFi wallet capabilities.
+
+## Features
+
+-   🔐 **Secure Authentication** - Email-based login with Privy
+-   💼 **Smart Wallet Integration** - Safe smart accounts with AI agent capabilities
+-   🤖 **AI Agent Delegation** - Secure permission system for AI transactions
+-   📅 **Calendar Integration** - Connect and manage your Google Calendar
+-   🎨 **Beautiful UI** - Modern, responsive design with smooth animations
+-   🌐 **Environment Support** - Configurable API endpoints for different environments
+
+## Environment Configuration
+
+Create a `.env.local` file in the root directory with the following configuration:
+
+```env
+# API Configuration
+NEXT_PUBLIC_API_BASE_URL=http://localhost:3000
+
+# For production, change to your actual domain:
+# NEXT_PUBLIC_API_BASE_URL=https://your-production-domain.com
+```
 
 ## Getting Started
 
-First, run the development server:
+1. Install dependencies:
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+    ```bash
+    npm install
+    ```
+
+2. Set up your environment variables (see above)
+
+3. Run the development server:
+
+    ```bash
+    npm run dev
+    ```
+
+4. Open [http://localhost:3000](http://localhost:3000) in your browser
+
+## Tech Stack
+
+-   **Next.js 15** - React framework
+-   **TypeScript** - Type safety
+-   **Tailwind CSS 4** - Styling and animations
+-   **Privy** - Authentication and wallet management
+-   **Safe** - Smart account infrastructure
+
+## UI Features
+
+-   **Glassmorphism Design** - Modern backdrop blur effects
+-   **Smooth Animations** - Entrance animations and hover effects
+-   **Gradient Text** - Beautiful gradient text effects
+-   **Responsive Layout** - Mobile-first responsive design
+-   **Interactive Elements** - Hover states and loading animations
+-   **Status Notifications** - Real-time feedback system
+
+## Project Structure
+
+```
+src/
+├── app/
+│   ├── globals.css      # Global styles
+│   ├── layout.tsx       # Root layout
+│   └── page.tsx         # Main application component
+└── providers/
+    ├── Privy.tsx        # Privy authentication provider
+    └── wallet.tsx       # Wallet configuration
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Development
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The application uses environment variables to configure API endpoints. By default, it uses `http://localhost:3000` for development, but you can override this by setting `NEXT_PUBLIC_API_BASE_URL` in your `.env.local` file.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deployment
 
-## Learn More
+For production deployment:
 
-To learn more about Next.js, take a look at the following resources:
+1. Set the `NEXT_PUBLIC_API_BASE_URL` environment variable to your production API URL
+2. Build the application: `npm run build`
+3. Start the production server: `npm start`
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## License
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+This project is private and proprietary.
